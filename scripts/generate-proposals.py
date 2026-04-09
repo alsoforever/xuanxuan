@@ -53,16 +53,18 @@ def generate_proposals(skill_data: dict):
     
     # 检查各项指标
     
-    # 1. 使用频率低
-    if scores["usage"] < 4:
-        usage_count = stats.get("usage_count_7d", 0)
+    # ⚠️ 1. 使用频率低 - 不再建议删除或归档
+    # 低频技能可能是：备用技能、季节性技能、关键但少用的技能
+    # 只作为信息提示，不作为优化建议
+    usage_count = stats.get("usage_count_7d", 0)
+    if usage_count == 0:
         proposals.append({
-            "type": "low_usage",
-            "severity": "warning" if usage_count > 0 else "critical",
-            "title": "低使用率",
-            "description": f"过去 7 天仅使用 {usage_count} 次",
-            "suggestion": "考虑是否需要保留此技能，或改进功能提高使用率",
-            "action": "review_or_archive"
+            "type": "info",
+            "severity": "info",
+            "title": "备用技能",
+            "description": f"过去 7 天未使用（可能是备用技能）",
+            "suggestion": "低频技能也有价值，如安全扫描、备份等关键功能",
+            "action": "keep_as_is"
         })
     
     # 2. 成功率低
@@ -101,15 +103,15 @@ def generate_proposals(skill_data: dict):
             "action": "update_skill"
         })
     
-    # 5. 总体健康度低
+    # 5. 总体健康度低 - 不再建议移除，改为综合评估
     if total < 5:
         proposals.append({
             "type": "overall_low",
-            "severity": "critical",
-            "title": "整体健康度低",
-            "description": f"健康度仅 {total:.1f} 分",
-            "suggestion": "综合评估技能价值，考虑重写或移除",
-            "action": "comprehensive_review"
+            "severity": "warning",
+            "title": "健康度待提升",
+            "description": f"健康度 {total:.1f} 分",
+            "suggestion": "综合评估技能价值，低频技能也可能是关键备用技能",
+            "action": "evaluate_value"
         })
     
     return proposals

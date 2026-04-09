@@ -79,53 +79,65 @@ def calculate_health_score(skill_name: str, days: int = 30):
     
     records = get_usage_data(skill_name, days)
     
-    # 1. 使用频率（0-10 分）
-    # 过去 7 天使用次数：0 次=0 分，1-2 次=3 分，3-5 次=6 分，6-10 次=8 分，>10 次=10 分
+    # 1. 使用频率（0-10 分）- 不再惩罚低频使用
+    # 修改逻辑：低频不再扣分，只作为参考信息
     week_records = get_usage_data(skill_name, 7)
     usage_count = len(week_records)
     
+    # 新逻辑：只要有使用就给满分，低频不扣分
     if usage_count == 0:
-        usage_score = 0
+        usage_score = 7  # 无使用给中等偏上分（可能是备用技能）
     elif usage_count <= 2:
-        usage_score = 3
+        usage_score = 8  # 低频但有用
     elif usage_count <= 5:
-        usage_score = 6
-    elif usage_count <= 10:
-        usage_score = 8
+        usage_score = 9
     else:
-        usage_score = 10
+        usage_score = 10  # 高频使用
+    
+    # 重要：使用频率不再作为负面指标
+    # 低频技能可能是：备用技能、季节性技能、关键但少用的技能
     
     # 2. 成功率（0-10 分）
     if not records:
         success_score = 5  # 无数据给平均分
     else:
         success_rate = len([r for r in records if r["success"]]) / len(records) * 100
-        success_score = success_rate / 10  # 转换为 0-10 分
+        # 优化：成功率低于 80% 时扣分更严厉
+        if success_rate < 80:
+            success_score = success_rate * 0.8  # 惩罚低成功率
+        else:
+            success_score = success_rate / 10
     
     # 3. 满意度（0-10 分）
     satisfaction_scores = [r["user_satisfaction"] for r in records if r.get("user_satisfaction")]
     if satisfaction_scores:
-        satisfaction_score = sum(satisfaction_scores) / len(satisfaction_scores) * 2  # 1-5 转换为 0-10
+        # 优化：满意度权重提高，低分惩罚更重
+        avg_satisfaction = sum(satisfaction_scores) / len(satisfaction_scores)
+        if avg_satisfaction < 3:
+            satisfaction_score = avg_satisfaction * 1.5  # 低分惩罚
+        else:
+            satisfaction_score = avg_satisfaction * 2  # 1-5 转换为 0-10
     else:
-        satisfaction_score = 7  # 无评分给中上分
+        satisfaction_score = 6  # 无评分给中等分（降低默认分）
     
     # 4. 性能（0-10 分）
-    # 平均响应时间：<500ms=10 分，500-1000ms=8 分，1000-2000ms=6 分，2000-5000ms=4 分，>5000ms=2 分
+    # 优化：调整阈值，更严格
+    # 平均响应时间：<300ms=10 分，300-800ms=8 分，800-1500ms=6 分，1500-3000ms=4 分，>3000ms=2 分
     durations = [r["duration_ms"] for r in records if r.get("duration_ms")]
     if durations:
         avg_duration = sum(durations) / len(durations)
-        if avg_duration < 500:
+        if avg_duration < 300:
             performance_score = 10
-        elif avg_duration < 1000:
+        elif avg_duration < 800:
             performance_score = 8
-        elif avg_duration < 2000:
+        elif avg_duration < 1500:
             performance_score = 6
-        elif avg_duration < 5000:
+        elif avg_duration < 3000:
             performance_score = 4
         else:
             performance_score = 2
     else:
-        performance_score = 7  # 无数据给中上分
+        performance_score = 6  # 无数据给中等分（降低默认分）
     
     # 5. 维护（0-10 分）
     # 最后更新时间：<30 天=10 分，30-60 天=8 分，60-90 天=6 分，>90 天=4 分
@@ -147,13 +159,35 @@ def calculate_health_score(skill_name: str, days: int = 30):
     else:
         maintenance_score = 5
     
-    # 计算总分（加权平均）
+    # 🆕 6. 安全（0-10 分）- 新增安全维度
+    # 基于技能类型和使用场景评估安全风险
+    security_score = 8  # 默认中等偏上
+    
+    # 高风险技能类型扣分
+    high_risk_keywords = ['shell', 'exec', 'eval', 'sudo', 'root', 'password', 'secret', 'key', 'token']
+    skill_name_lower = skill_name.lower()
+    
+    if any(keyword in skill_name_lower for keyword in high_risk_keywords):
+        security_score = 5  # 高风险技能默认 5 分
+    
+    # 检查技能是否有安全文档
+    skill_doc = skill_path / "SKILL.md"
+    if skill_doc.exists():
+        content = skill_doc.read_text(encoding='utf-8').lower()
+        if 'security' in content or 'safe' in content or 'privacy' in content:
+            security_score += 2  # 有安全说明加分
+    
+    security_score = min(10, max(0, security_score))
+    
+    # 计算总分（加权平均）- 更新权重
+    # 使用频率 25% + 成功率 25% + 满意度 20% + 性能 15% + 维护 10% + 安全 5%
     total_score = (
-        usage_score * 0.30 +
+        usage_score * 0.25 +
         success_score * 0.25 +
         satisfaction_score * 0.20 +
         performance_score * 0.15 +
-        maintenance_score * 0.10
+        maintenance_score * 0.10 +
+        security_score * 0.05
     )
     
     return {
@@ -165,6 +199,7 @@ def calculate_health_score(skill_name: str, days: int = 30):
             "satisfaction": round(satisfaction_score, 1),
             "performance": round(performance_score, 1),
             "maintenance": round(maintenance_score, 1),
+            "security": round(security_score, 1),  # 🆕 新增安全评分
         },
         "total": round(total_score, 1),
         "stats": {
